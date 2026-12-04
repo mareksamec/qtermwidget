@@ -24,10 +24,14 @@
 #define SCREEN_H
 
 // Qt
+#include <QPixmap>
 #include <QRect>
+#include <QSize>
 #include <QSet>
 #include <QTextStream>
 #include <QVarLengthArray>
+
+#include <vector>
 
 // Konsole
 #include "Character.h"
@@ -45,6 +49,19 @@ namespace Konsole
 {
 
 class TerminalCharacterDecoder;
+
+/**
+ * An image shown in the terminal (from a Sixel escape sequence), anchored to a
+ * character cell so that it scrolls with the text around it.
+ */
+struct TerminalImage
+{
+    QPixmap pixmap;
+    int row = 0;     ///< top line; 0 = first screen line, negative = in the history
+    int column = 0;  ///< left column
+    int rows = 0;    ///< lines covered, rounded up
+    int columns = 0; ///< columns covered, rounded up
+};
 
 /**
     \brief An image of characters with associated attributes.
@@ -346,6 +363,28 @@ public:
      */
     void reset(bool clearScreen = true);
 
+    // --- Images (Sixel) ---
+
+    /** Size of one character cell in pixels, used to work out how many lines
+     * and columns an image covers. Set by the emulation from the display. */
+    void setCellSize(const QSize& size);
+    QSize cellSize() const { return _cellSize; }
+
+    /**
+     * Show @p image at the cursor. With @p scrolling, the screen scrolls until
+     * the image fits and the cursor moves to the start of the line below it;
+     * without, the image goes to the top left corner and the cursor stays.
+     * Text under the image is erased.
+     */
+    void addImage(const QImage& image, bool scrolling);
+
+    /** The images on this screen and in its history, oldest first. */
+    const std::vector<TerminalImage>& images() const { return _images; }
+
+    /** Changes whenever an image is added, moved or removed, so the display
+     * knows when it has to repaint for them. */
+    quint64 imagesGeneration() const { return _imagesGeneration; }
+
     /**
      * Displays a new character at the current cursor position.
      *
@@ -639,6 +678,18 @@ private:
 
     void addHistLine();
 
+    // Move the images whose top line is in [fromLine, toLine] by @p delta
+    // lines, as the text there is scrolled, and drop the ones that leave the
+    // scrolling region or fall out of the history.
+    void moveImages(int delta, int fromLine, int toLine);
+    // Remove the images covering any cell between the screen positions
+    // 'loca' and 'loce' (as for clearImage()), because that text is erased.
+    void removeImagesIn(int loca, int loce);
+    // Remove every image, or only the ones in the history.
+    void removeAllImages();
+    void removeImagesInHistory();
+    void imagesChanged() { ++_imagesGeneration; }
+
     void initTabStops();
 
     void updateEffectiveRendition();
@@ -673,6 +724,12 @@ private:
 
     // history buffer ---------------
     HistoryScroll* history;
+
+    // images ----------------------
+    std::vector<TerminalImage> _images;
+    qint64 _imagesBytes = 0;          // memory held by _images' pixmaps
+    quint64 _imagesGeneration = 0;
+    QSize _cellSize = QSize(8, 16);   // until the display reports its font
 
     // cursor location
     int cuX;

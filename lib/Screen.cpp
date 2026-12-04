@@ -39,6 +39,8 @@
 //#include <kdebug.h>
 
 // Konsole
+#include <algorithm>
+
 #include "konsole_wcwidth.h"
 #include "TerminalCharacterDecoder.h"
 #include "Hyperlink.h"
@@ -222,6 +224,7 @@ void Screen::eraseChars(int n)
 {
     if (n == 0) n = 1; // Default
     int p = qMax(0,qMin(cuX+n-1,columns-1));
+    removeImagesIn(loc(cuX,cuY),loc(p,cuY));
     clearImage(loc(cuX,cuY),loc(p,cuY),' ');
 }
 
@@ -623,7 +626,10 @@ void Screen::reset(bool clearScreen)
     saveCursor();
 
     if ( clearScreen )
+    {
+        removeAllImages();
         clear();
+    }
 }
 
 void Screen::clear()
@@ -849,6 +855,10 @@ notcombine:
         }
     }
 
+    // Text written over an image replaces it, as in Konsole.
+    if (!_images.empty())
+        removeImagesIn(loc(cuX,cuY),loc(qMin(cuX+w,columns)-1,cuY));
+
     // ensure current line vector has enough elements
     int size = screenLines[cuY].size();
     if (size < cuX+w)
@@ -951,6 +961,7 @@ void Screen::scrollUp(int from, int n)
     //FIXME: make sure `topMargin', `bottomMargin', `from', `n' is in bounds.
     moveImage(loc(0,from),loc(0,from+n),loc(columns,_bottomMargin));
     clearImage(loc(0,_bottomMargin-n+1),loc(columns-1,_bottomMargin),' ');
+    moveImages(-n, from, _bottomMargin);
 }
 
 void Screen::scrollDown(int n)
@@ -972,6 +983,7 @@ void Screen::scrollDown(int from, int n)
         n = _bottomMargin - from;
     moveImage(loc(0,from+n),loc(0,from),loc(columns-1,_bottomMargin-n));
     clearImage(loc(0,from),loc(columns-1,from+n-1),' ');
+    moveImages(n, from, _bottomMargin);
 }
 
 void Screen::setCursorYX(int y, int x)
@@ -1135,11 +1147,13 @@ void Screen::moveImage(int dest, int sourceBegin, int sourceEnd)
 
 void Screen::clearToEndOfScreen()
 {
+    removeImagesIn(loc(cuX,cuY),loc(columns-1,lines-1));
     clearImage(loc(cuX,cuY),loc(columns-1,lines-1),' ');
 }
 
 void Screen::clearToBeginOfScreen()
 {
+    removeImagesIn(loc(0,0),loc(cuX,cuY));
     clearImage(loc(0,0),loc(cuX,cuY),' ');
 }
 
@@ -1165,16 +1179,19 @@ void Screen::helpAlign()
 
 void Screen::clearToEndOfLine()
 {
+    removeImagesIn(loc(cuX,cuY),loc(columns-1,cuY));
     clearImage(loc(cuX,cuY),loc(columns-1,cuY),' ');
 }
 
 void Screen::clearToBeginOfLine()
 {
+    removeImagesIn(loc(0,cuY),loc(cuX,cuY));
     clearImage(loc(0,cuY),loc(cuX,cuY),' ');
 }
 
 void Screen::clearEntireLine()
 {
+    removeImagesIn(loc(0,cuY),loc(columns-1,cuY));
     clearImage(loc(0,cuY),loc(columns-1,cuY),' ');
 }
 
@@ -1589,6 +1606,8 @@ int Screen::getHistLines() const
 void Screen::setScroll(const HistoryType& t , bool copyPreviousScroll)
 {
     clearSelection();
+    if (!copyPreviousScroll)
+        removeImagesInHistory();
 
     if ( copyPreviousScroll )
         history = t.scroll(history);
@@ -1621,4 +1640,197 @@ void Screen::fillWithDefaultChar(Character* dest, int count)
 {
     for (int i=0;i<count;i++)
         dest[i] = defaultChar; // pad the entire tail w/ blanks to clean up after eg. mc
+}
+
+// ---------------------------------------------------------------------------
+// Images
+//
+// An image is stored with the cell its top left corner is anchored to. Rows
+// are counted like screen lines (0 is the first line on the screen); when the
+// text scrolls into the history the images move with it and their row becomes
+// negative. The display draws them; see TerminalDisplay::drawImages().
+// ---------------------------------------------------------------------------
+
+namespace
+{
+// Upper bound for the pixmaps one screen keeps, history included. When an
+// image would exceed it the oldest images are dropped first.
+constexpr qint64 MaxImagesBytes = 256LL * 1024 * 1024;
+
+qint64 pixmapBytes(const QPixmap& pixmap)
+{
+    return qint64(pixmap.width()) * pixmap.height() * 4;
+}
+}
+
+void Screen::setCellSize(const QSize& size)
+{
+    if (size.width() > 0 && size.height() > 0)
+        _cellSize = size;
+}
+
+void Screen::addImage(const QImage& image, bool scrolling)
+{
+    if (image.isNull() || lines <= 0 || columns <= 0)
+        return;
+
+    TerminalImage placed;
+    placed.pixmap = QPixmap::fromImage(image);
+    if (placed.pixmap.isNull())
+        return;
+    placed.rows = (image.height() + _cellSize.height() - 1) / _cellSize.height();
+    placed.columns = (image.width() + _cellSize.width() - 1) / _cellSize.width();
+
+    const qint64 bytes = pixmapBytes(placed.pixmap);
+    if (bytes > MaxImagesBytes)
+        return;
+    while (!_images.empty() && _imagesBytes + bytes > MaxImagesBytes)
+    {
+        _imagesBytes -= pixmapBytes(_images.front().pixmap);
+        _images.erase(_images.begin());
+    }
+
+    if (scrolling)
+    {
+        placed.row = cuY;
+        placed.column = cuX;
+    }
+    else
+    {
+        placed.row = 0;
+        placed.column = 0;
+    }
+
+    // An image starting at the cursor replaces what it covers, including any
+    // earlier image there.
+    const int lastVisibleRow = qMin(placed.row + placed.rows, lines) - 1;
+    const int lastColumn = qMin(placed.column + placed.columns, columns) - 1;
+    for (int row = placed.row; row <= lastVisibleRow; row++)
+    {
+        removeImagesIn(loc(placed.column,row),loc(lastColumn,row));
+        clearImage(loc(placed.column,row),loc(lastColumn,row),' ');
+    }
+
+    _images.push_back(placed);
+    _imagesBytes += bytes;
+    imagesChanged();
+
+    if (!scrolling)
+        return;
+
+    // Scroll until the bottom of the image is on the screen. The image moves
+    // up with the text (moveImages() in scrollUp()); an image taller than the
+    // screen ends with its top in the history.
+    const int overflow = qMax(0, placed.row + placed.rows - lines);
+    for (int i = 0; i < overflow; i++)
+        scrollUp(1);
+
+    // Put the cursor on the last line of the image, then move it to the start
+    // of the next line (scrolling once more if that is the bottom line).
+    cuY = qBound(0, placed.row + placed.rows - 1 - overflow, lines-1);
+    cuX = 0;
+    index();
+}
+
+void Screen::moveImages(int delta, int fromLine, int toLine)
+{
+    if (_images.empty() || delta == 0)
+        return;
+
+    // Lines scrolled off the top of a region that starts at line 0 go into
+    // the history (if there is one); anywhere else they are gone. Scrolling
+    // up from line 0 also moves the images already (partly) in the history.
+    const int historyLines = hasScroll() ? history->getLines() : 0;
+    const bool intoHistory = (fromLine == 0 && delta < 0);
+    const int topLimit = intoHistory ? -historyLines : fromLine;
+
+    bool changed = false;
+    auto it = _images.begin();
+    while (it != _images.end())
+    {
+        if ((it->row < fromLine && !intoHistory) || it->row > toLine)
+        {
+            ++it;
+            continue;
+        }
+        // Only images on the screen before or after the move need a repaint;
+        // ones further up in the history are not shown while output scrolls.
+        const auto onScreen = [this](const TerminalImage& image) {
+            return image.row < lines && image.row + image.rows > 0;
+        };
+        const bool wasOnScreen = onScreen(*it);
+        it->row += delta;
+        if (wasOnScreen || onScreen(*it))
+            changed = true;
+        const bool goneAbove = it->row + it->rows <= topLimit;
+        const bool goneBelow = it->row > toLine;
+        if (goneAbove || goneBelow)
+        {
+            _imagesBytes -= pixmapBytes(it->pixmap);
+            it = _images.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    if (changed)
+        imagesChanged();
+}
+
+void Screen::removeImagesIn(int loca, int loce)
+{
+    if (_images.empty() || loce < loca)
+        return;
+
+    const int topLine = loca / columns;
+    const int bottomLine = loce / columns;
+    bool changed = false;
+    auto it = _images.begin();
+    while (it != _images.end())
+    {
+        bool covered = false;
+        const int first = qMax(it->row, topLine);
+        const int last = qMin(it->row + it->rows - 1, bottomLine);
+        for (int row = first; row <= last && !covered; row++)
+        {
+            // Columns of the erased range on this line.
+            const int startCol = (row == topLine) ? loca % columns : 0;
+            const int endCol = (row == bottomLine) ? loce % columns : columns-1;
+            covered = it->column <= endCol && it->column + it->columns - 1 >= startCol;
+        }
+        if (covered)
+        {
+            _imagesBytes -= pixmapBytes(it->pixmap);
+            it = _images.erase(it);
+            changed = true;
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    if (changed)
+        imagesChanged();
+}
+
+void Screen::removeAllImages()
+{
+    if (_images.empty())
+        return;
+    _images.clear();
+    _imagesBytes = 0;
+    imagesChanged();
+}
+
+void Screen::removeImagesInHistory()
+{
+    const auto inHistory = [](const TerminalImage& image) { return image.row < 0; };
+    const auto removed = std::remove_if(_images.begin(), _images.end(), inHistory);
+    if (removed == _images.end())
+        return;
+    for (auto it = removed; it != _images.end(); ++it)
+        _imagesBytes -= pixmapBytes(it->pixmap);
+    _images.erase(removed, _images.end());
+    imagesChanged();
 }
