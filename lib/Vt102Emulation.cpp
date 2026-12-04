@@ -66,6 +66,9 @@ void Vt102Emulation::clearEntireScreen()
 
 void Vt102Emulation::reset()
 {
+  _sixelDecoder.abort();
+  _sixelEscapePending = false;
+  _sixelScrolling = true;
   resetTokenizer();
   resetModes();
   resetCharset(0);
@@ -286,6 +289,13 @@ void Vt102Emulation::receiveChar(wchar_t cc)
   if (cc == DEL)
     return; //VT100: ignore.
 
+  // Sixel image data bypasses the tokenizer: an image is far larger than
+  // the token buffer and is decoded as it streams in.
+  if (_sixelDecoder.isActive()) {
+    receiveSixelChar(cc);
+    return;
+  }
+
   if (ces(CTL))
   {
     // ignore control characters in the text part of Cse escape sequences, aka: OSC "ESC]", DCS
@@ -341,6 +351,10 @@ void Vt102Emulation::receiveChar(wchar_t cc)
         if (tokenBufferPos >= 2 && tokenBuffer[1] == ']')
             processWindowAttributeChange();
         resetTokenizer();
+        return;
+    }
+    if (isSixelIntroducer()) {
+        startSixelImage();
         return;
     }
     if (Cse         ) {
@@ -407,6 +421,9 @@ void Vt102Emulation::receiveChar(wchar_t cc)
     }
 
     if (epe(   )) { processToken( TY_CSI_PE(cc), 0, 0); resetTokenizer(); return; }
+    // XTSMGRAPHICS (CSI ? Pi ; Pa S) takes two related arguments, so it is
+    // dispatched once here instead of once per argument in the loop below.
+    if (epp() && cc == 'S') { processToken( TY_CSI_PR(cc, argv[0]), argv[1], 0); resetTokenizer(); return; }
     if (ees(DIG)) { addDigit(cc-'0'); return; }
     if (eec(';') || eec(':')) { addArgument(); return; }
 
@@ -928,6 +945,13 @@ void Vt102Emulation::processToken(int token, wchar_t p, int q)
     case TY_CSI_PR('h', 1049) : saveCursor(); _screen[1]->clearEntireScreen(); setMode(MODE_AppScreen); break; //XTERM
     case TY_CSI_PR('l', 1049) : resetMode(MODE_AppScreen); restoreCursor(); break; //XTERM
 
+    // DECSDM: set = Sixel images at the top left corner without scrolling
+    case TY_CSI_PR('h',   80) : _sixelScrolling = false;                 break;
+    case TY_CSI_PR('l',   80) : _sixelScrolling = true;                  break;
+
+    case TY_CSI_PR('S',    1) : reportGraphicsAttribute(1, p);          break; //XTERM
+    case TY_CSI_PR('S',    2) : reportGraphicsAttribute(2, p);          break; //XTERM
+
     case TY_CSI_PR('h', 2004) :          setMode      (MODE_BracketedPaste); break; //XTERM
     case TY_CSI_PR('l', 2004) :        resetMode      (MODE_BracketedPaste); break; //XTERM
     case TY_CSI_PR('s', 2004) :         saveMode      (MODE_BracketedPaste); break; //XTERM
@@ -1042,10 +1066,101 @@ void Vt102Emulation::reportTerminalType()
   // VT100:  ^[[?1;2c
   // VT101:  ^[[?1;0c
   // VT102:  ^[[?6v
+  // VT220 with Sixel: ^[[?62;1;4c (1: 132 columns, 4: Sixel graphics), as
+  // Konsole reports. Programs look for the 4 to decide whether to send Sixel.
   if (getMode(MODE_Ansi))
-    sendString("\033[?1;2c"); // I'm a VT100
+    sendString("\033[?62;1;4c");
   else
     sendString("\033/Z"); // I'm a VT52
+}
+
+void Vt102Emulation::reportGraphicsAttribute(int item, int action)
+{
+  // Reply: CSI ? Pi ; Ps ; Pv... S with status Ps 0 (success). Only reading
+  // the current value (action 1) or the maximum (action 4) is supported; the
+  // values cannot be changed.
+  if (action != 1 && action != 4)
+    return;
+  char reply[64];
+  if (item == 1) {
+    snprintf(reply, sizeof(reply), "\033[?1;0;%dS", SixelDecoder::ColorRegisters);
+    sendString(reply);
+  } else if (item == 2) {
+    snprintf(reply, sizeof(reply), "\033[?2;0;%d;%dS",
+             SixelDecoder::MaxImageDimension, SixelDecoder::MaxImageDimension);
+    sendString(reply);
+  }
+}
+
+bool Vt102Emulation::isSixelIntroducer() const
+{
+  // ESC P [P1 ; P2 ; P3] q: only digits and ';' between "ESC P" and 'q'.
+  if (tokenBufferPos < 3 || tokenBuffer[0] != ESC || tokenBuffer[1] != 'P'
+      || tokenBuffer[tokenBufferPos - 1] != 'q')
+    return false;
+  for (int i = 2; i < tokenBufferPos - 1; i++) {
+    const wchar_t c = tokenBuffer[i];
+    if (!((c >= '0' && c <= '9') || c == ';'))
+      return false;
+  }
+  return true;
+}
+
+void Vt102Emulation::startSixelImage()
+{
+  // Split the parameters between "ESC P" and 'q'. Only P2 (background
+  // select) matters; P1 (pixel aspect) is superseded by the raster
+  // attributes every current encoder sends, and P3 is ignored by VT340s too.
+  int params[3] = {0, 0, 0};
+  int index = 0;
+  for (int i = 2; i < tokenBufferPos - 1 && index < 3; i++) {
+    const wchar_t c = tokenBuffer[i];
+    if (c == ';')
+      index++;
+    else if (index < 3 && params[index] < 1000)
+      params[index] = params[index] * 10 + (c - '0');
+  }
+  resetTokenizer();
+  _sixelEscapePending = false;
+  _sixelDecoder.start(params[1]);
+}
+
+void Vt102Emulation::receiveSixelChar(wchar_t cc)
+{
+  if (_sixelEscapePending) {
+    _sixelEscapePending = false;
+    // ESC \ (ST) ends the image. ESC followed by anything else also ends
+    // it (as on a VT340) and starts a new escape sequence.
+    finishSixelImage();
+    if (cc != '\\') {
+      receiveChar(ESC);
+      receiveChar(cc);
+    }
+    return;
+  }
+
+  if (cc == ESC) {
+    _sixelEscapePending = true;
+    return;
+  }
+  if (cc == 0x9C) { // 8-bit ST
+    finishSixelImage();
+    return;
+  }
+  if (cc == CNTL('X') || cc == CNTL('Z')) { // CAN / SUB cancel the image
+    _sixelDecoder.abort();
+    resetTokenizer();
+    return;
+  }
+  _sixelDecoder.feed(cc);
+}
+
+void Vt102Emulation::finishSixelImage()
+{
+  const QImage image = _sixelDecoder.finish();
+  resetTokenizer();
+  if (!image.isNull())
+    _currentScreen->addImage(image, _sixelScrolling);
 }
 
 void Vt102Emulation::reportSecondaryAttributes()

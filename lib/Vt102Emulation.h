@@ -34,6 +34,7 @@
 // Konsole
 #include "Emulation.h"
 #include "Screen.h"
+#include "SixelDecoder.h"
 
 #define MODE_AppScreen       (MODES_SCREEN+0)   // Mode #1
 #define MODE_AppCuKeys       (MODES_SCREEN+1)   // Application cursor keys (DECCKM)
@@ -162,6 +163,9 @@ private:
   void requestWindowAttribute(int);
 
   void reportTerminalType();
+  // XTSMGRAPHICS: answer a query about the Sixel color registers (item 1)
+  // or the largest Sixel image (item 2).
+  void reportGraphicsAttribute(int item, int action);
   void reportSecondaryAttributes();
   void reportStatus();
   void reportAnswerBack();
@@ -204,6 +208,24 @@ private:
   bool _reportFocusEvents;
 
   QStringEncoder _toUtf8;
+
+  // --- Sixel images ---
+  /// True when the DCS string in tokenBuffer is a Sixel introducer that just
+  /// ended with its final 'q' (ESC P <digits and ';'> q).
+  bool isSixelIntroducer() const;
+  /// Start decoding the Sixel image whose introducer is in tokenBuffer.
+  void startSixelImage();
+  /// Handle one character while a Sixel image is being received.
+  void receiveSixelChar(wchar_t cc);
+  /// End the image being received and place it on the current screen.
+  void finishSixelImage();
+
+  SixelDecoder _sixelDecoder;
+  bool _sixelEscapePending = false; ///< ESC seen inside Sixel data (start of ST?)
+  /// Sixel scrolling (DECSDM, mode 80 reset): images are placed at the
+  /// cursor and scroll the screen. With DECSDM set they go to the top left
+  /// corner and the cursor stays.
+  bool _sixelScrolling = true;
 };
 
 }
