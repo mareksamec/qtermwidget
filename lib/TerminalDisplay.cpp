@@ -977,8 +977,12 @@ void TerminalDisplay::drawTextFragment(QPainter& painter ,
     const QColor foregroundColor = style->foregroundColor.color(_colorTable);
     const QColor backgroundColor = style->backgroundColor.color(_colorTable);
 
-    // draw background if different from the display's background color
-    if ( backgroundColor != palette().window().color() )
+    // draw background if different from the display's background color.
+    // Compare with the color scheme's background, which paintEvent() fills
+    // the display with, not with the palette: a style sheet on a parent widget
+    // can change the palette, and then every cell would be painted, covering
+    // the images drawn under the text.
+    if ( backgroundColor != _colorTable[DEFAULT_BACK_COLOR].color )
         drawBackground(painter,rect,backgroundColor,
                        false /* do not use transparency */);
 
@@ -1617,7 +1621,7 @@ void TerminalDisplay::paintEvent( QPaintEvent* pe )
   const QRegion regToDraw = pe->region() & cr;
   for (auto rect = regToDraw.begin(); rect != regToDraw.end(); rect++)
   {
-    drawBackground(paint,*rect,palette().window().color(),
+    drawBackground(paint,*rect,_colorTable[DEFAULT_BACK_COLOR].color,
                    true /* use opacity setting */);
     drawImages(paint, *rect);
     drawContents(paint, *rect);
