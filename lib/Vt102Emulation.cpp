@@ -678,6 +678,14 @@ void Vt102Emulation::processToken(int token, wchar_t p, int q)
     case TY_CSI_PS('t',   8) : setImageSize( p /*lines */, q /* columns */ );
                                emit imageResizeRequest(QSize(q, p));
                                break;
+    // XTWINOPS pixel size reports, used by programs that draw images:
+    // 14 = text area (CSI 4 ; height ; width t), 16 = one cell (CSI 6 ; ... t)
+    case TY_CSI_PS('t',  14) : sendString(QString::asprintf("\033[4;%d;%dt",
+                                 _currentScreen->getLines() * _currentScreen->cellSize().height(),
+                                 _currentScreen->getColumns() * _currentScreen->cellSize().width()).toLatin1().constData()); break;
+    case TY_CSI_PS('t',  16) : sendString(QString::asprintf("\033[6;%d;%dt",
+                                 _currentScreen->cellSize().height(),
+                                 _currentScreen->cellSize().width()).toLatin1().constData()); break;
     case TY_CSI_PS('t',  18) : sendText(QLatin1String("\033[8;%1;%2t").arg(QString::number(_currentScreen->getLines())
                                                                ).arg(QString::number(_currentScreen->getColumns())));
                                 break;

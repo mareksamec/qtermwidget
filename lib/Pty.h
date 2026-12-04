@@ -127,9 +127,10 @@ Q_OBJECT
 
     /**
      * Sets the size of the window (in lines and columns of characters)
-     * used by this teletype.
+     * used by this teletype. @p cellSize is the size of one character cell
+     * in pixels; when valid, the pixel size of the window is reported too.
      */
-    void setWindowSize(int lines, int cols);
+    void setWindowSize(int lines, int cols, const QSize& cellSize = QSize());
 
     /** Returns the size of the window used by this teletype.  See setWindowSize() */
     QSize windowSize() const;
@@ -211,6 +212,7 @@ Q_OBJECT
 
     int  _windowColumns;
     int  _windowLines;
+    QSize _windowPixels; // width and height of the text area in pixels
     char _eraseChar;
     bool _xonXoff;
     bool _utf8;

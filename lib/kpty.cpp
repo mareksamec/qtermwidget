@@ -683,7 +683,7 @@ bool KPty::tcSetAttr(struct ::termios * ttmode)
     return _tcsetattr(d->masterFd, ttmode) == 0;
 }
 
-bool KPty::setWinSize(int lines, int columns)
+bool KPty::setWinSize(int lines, int columns, int height, int width)
 {
     Q_D(KPty);
 
@@ -691,6 +691,9 @@ bool KPty::setWinSize(int lines, int columns)
     memset(&winSize, 0, sizeof(winSize));
     winSize.ws_row = (unsigned short)lines;
     winSize.ws_col = (unsigned short)columns;
+    // Programs that draw images (Sixel) read the pixel size from here.
+    winSize.ws_ypixel = (unsigned short)height;
+    winSize.ws_xpixel = (unsigned short)width;
     return ioctl(d->masterFd, TIOCSWINSZ, (char *)&winSize) != -1;
 }
 

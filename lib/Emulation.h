@@ -233,6 +233,8 @@ public slots:
    * images and pixel size reports match the display's font.
    */
   void setCellSize(int height, int width);
+  /** The size of one character cell in pixels, see setCellSize(). */
+  QSize cellSize() const;
 
   /**
    * Interprets a sequence of characters and sends the result to the terminal.

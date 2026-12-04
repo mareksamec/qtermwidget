@@ -141,9 +141,11 @@ public:
      *
      * @param lines the number of rows
      * @param columns the number of columns
+     * @param height the height of the text area in pixels, 0 if unknown
+     * @param width the width of the text area in pixels, 0 if unknown
      * @return @c true on success, false otherwise
      */
-    bool setWinSize(int lines, int columns);
+    bool setWinSize(int lines, int columns, int height = 0, int width = 0);
 
     /**
      * Set whether the pty should echo input.

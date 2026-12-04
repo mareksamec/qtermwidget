@@ -347,6 +347,11 @@ void Emulation::setCellSize(int height, int width)
   _screen[1]->setCellSize(QSize(width, height));
 }
 
+QSize Emulation::cellSize() const
+{
+  return _screen[0]->cellSize();
+}
+
 void Emulation::setImageSize(int lines, int columns)
 {
   if ((lines < 1) || (columns < 1))
