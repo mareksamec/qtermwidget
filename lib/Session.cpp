@@ -220,6 +220,11 @@ void Session::addView(TerminalDisplay * widget)
 
         widget->setBracketedPasteMode(_emulation->programBracketedPasteMode());
 
+        // images are measured in character cells of the display's font
+        connect( widget , &TerminalDisplay::changedFontMetricSignal ,
+                 _emulation , &Emulation::setCellSize );
+        _emulation->setCellSize(widget->fontHeight(), widget->fontWidth());
+
         widget->setScreenWindow(_emulation->createWindow());
     }
 

@@ -229,6 +229,12 @@ public slots:
   virtual void setImageSize(int lines, int columns);
 
   /**
+   * Tell the emulation the size of one character cell in pixels, so that
+   * images and pixel size reports match the display's font.
+   */
+  void setCellSize(int height, int width);
+
+  /**
    * Interprets a sequence of characters and sends the result to the terminal.
    * This is equivalent to calling sendKeyEvent() for each character in @p text in succession.
    */

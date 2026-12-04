@@ -341,6 +341,12 @@ char Emulation::eraseChar() const
   return '\b';
 }
 
+void Emulation::setCellSize(int height, int width)
+{
+  _screen[0]->setCellSize(QSize(width, height));
+  _screen[1]->setCellSize(QSize(width, height));
+}
+
 void Emulation::setImageSize(int lines, int columns)
 {
   if ((lines < 1) || (columns < 1))

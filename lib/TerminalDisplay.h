@@ -52,6 +52,8 @@ class QWidget;
 namespace Konsole
 {
 
+    class Screen;
+
     enum MotionAfterPasting
     {
         // No move screenwindow after pasting
@@ -685,6 +687,9 @@ private:
     // fragments according to their colors and styles and calls
     // drawTextFragment() to draw the fragments
     void drawContents(QPainter &paint, const QRect &rect);
+    // draws the screen's images (Sixel) that intersect 'rect', between the
+    // background and the text
+    void drawImages(QPainter &painter, const QRect &rect);
     // draws a section of text, all the text in this section
     // has a common color and style
     void drawTextFragment(QPainter& painter, const QRect& rect,
@@ -781,6 +786,11 @@ private:
     bool _boldIntense;   // Whether intense colors should be rendered with bold font
     int  _drawTextAdditionHeight;   // additional height to prevent font trancation
     bool _drawTextTestFlag;         // indicate it is a testing or not
+
+    // the screen and its images generation last drawn, to repaint when an
+    // image is added, moved or removed (see updateImage())
+    const Screen* _imagesScreen = nullptr;
+    quint64 _imagesGeneration = 0;
 
     int _leftMargin;    // offset
     int _topMargin;    // offset

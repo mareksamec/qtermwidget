@@ -1368,6 +1368,17 @@ void TerminalDisplay::updateImage()
 
   dirtyRegion |= _inputMethodData.previousPreeditRect;
 
+  // Images are not part of the character image compared above: when one was
+  // added, moved or removed (or the other screen became current), repaint
+  // everything rather than work out which cells each image covered.
+  const Screen* screen = _screenWindow->screen();
+  if (screen != _imagesScreen || screen->imagesGeneration() != _imagesGeneration)
+  {
+    _imagesScreen = screen;
+    _imagesGeneration = screen->imagesGeneration();
+    dirtyRegion |= contentsRect();
+  }
+
   // update the parts of the display which have changed
   update(dirtyRegion);
 
@@ -1608,6 +1619,7 @@ void TerminalDisplay::paintEvent( QPaintEvent* pe )
   {
     drawBackground(paint,*rect,palette().window().color(),
                    true /* use opacity setting */);
+    drawImages(paint, *rect);
     drawContents(paint, *rect);
   }
   drawInputMethodPreeditString(paint,preeditRect());
@@ -1809,6 +1821,34 @@ QRect TerminalDisplay::calculateTextArea(int topLeftX, int topLeftY, int startCo
           origin.y() + top,
           width,
           _fontHeight};
+}
+
+void TerminalDisplay::drawImages(QPainter &painter, const QRect &rect)
+{
+  if (!_screenWindow)
+    return;
+  const Screen* screen = _screenWindow->screen();
+  const std::vector<TerminalImage>& images = screen->images();
+  if (images.empty())
+    return;
+
+  // Image rows count from the first screen line (negative = history), while
+  // the window may be scrolled back: currentLine() is the line shown at the
+  // top, counted from the start of the history.
+  const int firstShownRow = _screenWindow->currentLine() - screen->getHistLines();
+  const QPoint origin = contentsRect().topLeft() + QPoint(_leftMargin, _topMargin);
+
+  painter.save();
+  painter.setClipRect(rect);
+  for (const TerminalImage& image : images)
+  {
+    const QRect target(origin.x() + image.column * _fontWidth,
+                       origin.y() + (image.row - firstShownRow) * _fontHeight,
+                       image.pixmap.width(), image.pixmap.height());
+    if (target.intersects(rect))
+      painter.drawPixmap(target.topLeft(), image.pixmap);
+  }
+  painter.restore();
 }
 
 void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
