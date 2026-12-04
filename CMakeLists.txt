@@ -81,6 +81,7 @@ set(SRCS
     lib/SearchBar.cpp
     lib/Session.cpp
     lib/ShellCommand.cpp
+    lib/SixelDecoder.cpp
     lib/TerminalCharacterDecoder.cpp
     lib/TerminalDisplay.cpp
     lib/tools.cpp
